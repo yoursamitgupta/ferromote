@@ -1,0 +1,10 @@
+{
+  "name": "FerroMote Edge AI Compiler",
+  "image": "mcr.microsoft.com/devcontainers/rust:1-bookworm",
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y libsqlite3-dev && cargo test",
+  "customizations": {
+    "vscode": {
+      "extensions": ["rust-lang.rust-analyzer"]
+    }
+  }
+}
