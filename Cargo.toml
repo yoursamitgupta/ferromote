@@ -1,0 +1,29 @@
+[package]
+name = "ferromote"
+version = "0.1.0"
+edition = "2021"
+authors = ["Amit Kumar Gupta"]
+license = "Apache-2.0"
+description = "Declarative Edge AI Agent DSL & Ahead-of-Time (AOT) Rust Compiler for zero-interpreter native and mobile ARM64 binaries."
+readme = "README.md"
+keywords = ["edge-ai", "compiler", "dsl", "agents", "rust"]
+categories = ["compilers", "command-line-utilities", "embedded"]
+
+[lib]
+name = "ferromote"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ferromote"
+path = "src/main.rs"
+
+[dependencies]
+# Zero external crates by design: pure Rust std + direct POSIX/libsqlite3 FFI
+# Keeps release binaries well under 8 MB with instant cold start and zero supply-chain bloat.
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

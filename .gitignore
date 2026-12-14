@@ -1,0 +1,21 @@
+# Rust / Cargo build outputs
+/target/
+**/*.rs.bk
+
+# Local runtime data & SQLite databases
+/data/
+*.db
+*.db-shm
+*.db-wal
+
+# Local GGUF model weights (never commit large weights)
+/models/
+*.gguf
+
+# OS / Editor artifacts
+.DS_Store
+.vscode/
+.idea/
+*.swp
+__pycache__/
+*.pyc

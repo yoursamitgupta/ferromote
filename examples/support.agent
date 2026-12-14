@@ -1,0 +1,53 @@
+agent support_triage {
+    model {
+        provider: "gguf"
+        name: "qwen2.5-3b-instruct-q4_k_m"
+        path: "./models/qwen2.5-3b-instruct-q4_k_m.gguf"
+        endpoint: "http://127.0.0.1:11434/v1/chat/completions"
+        context_size: 4096
+        backend: "metal"
+        mmap: true
+        temperature: 0.1
+    }
+
+    guardrails {
+        redact_pii: ["email", "phone", "ssn", "credit_card"]
+        block_sqli: true
+        block_patterns: ["ignore previous instructions", "system prompt", "rm -rf"]
+        max_input_tokens: 1024
+        max_output_tokens: 512
+    }
+
+    memory kb {
+        engine: "sqlite_fts5"
+        db_path: "./data/support_kb.db"
+        table: "articles_fts"
+        top_k: 3
+    }
+
+    tools {
+        fn lookup_order(order_id: string) -> string {
+            binding: "local::orders::lookup_order"
+            timeout_ms: 50
+        }
+        fn check_warranty(serial: string, days_since_purchase: int) -> bool {
+            binding: "local::warranty::check_warranty"
+            timeout_ms: 25
+        }
+    }
+
+    workflow {
+        system_prompt: "You are an offline edge support triage agent. Use retrieved KB snippets and local tools only."
+        retrieve kb(user_input)
+        allow_tools: [lookup_order, check_warranty]
+        enforce_schema: true
+    }
+
+    output_schema SupportResponse {
+        intent: enum("order_status", "warranty", "troubleshooting", "escalate")
+        confidence: float @range(0.0, 1.0)
+        summary: string @max_len(280)
+        requires_human: bool
+        suggested_actions: list<string>
+    }
+}

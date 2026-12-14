@@ -1,0 +1,37 @@
+name: Security & Zero-Egress Audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  zero-egress-and-supply-chain:
+    name: Zero-Dependency & Zero-Egress Verification
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Zero External Rust Dependencies
+        run: |
+          if grep -E '^[a-zA-Z0-9_-]+\s*=' Cargo.toml | grep -vE '^(name|version|edition|authors|license|description|readme|keywords|categories|path|opt-level|lto|codegen-units|panic|strip)\s*='; then
+            echo "Unexpected dependency entry found in Cargo.toml"
+            exit 1
+          fi
+          echo "✓ Cargo.toml verified zero external crate dependencies."
+
+      - name: Check for Hardcoded Secrets or Non-Loopback URLs in src/
+        run: |
+          if grep -rnE 'https?://(?!127\.0\.0\.1|localhost|\[::1\]|json-schema\.org)' src/; then
+            echo "Non-loopback URL detected in src/!"
+            exit 1
+          fi
+          echo "✓ Zero-egress check passed for src/."

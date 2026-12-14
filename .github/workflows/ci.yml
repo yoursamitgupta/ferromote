@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build, Lint & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install SQLite3 development library (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run Tests
+        run: cargo test --verbose
+
+      - name: Run CLI Check, Build & Demo
+        run: |
+          cargo run -- check examples/support.agent
+          cargo run -- build examples/support.agent --target native
+          cargo run -- build examples/support.agent --target android-arm64
+          cargo run -- build examples/support.agent --target ios-arm64
+          cargo run -- demo
+
+      - name: Verify Release Binary Footprint (< 8 MB)
+        run: |
+          cargo build --release
+          SIZE=$(wc -c < target/release/ferromote)
+          echo "Release binary size: ${SIZE} bytes"
+          test "${SIZE}" -lt 8388608
