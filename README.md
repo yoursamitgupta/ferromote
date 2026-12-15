@@ -10,6 +10,18 @@
 
 ---
 
+## The Problem
+
+Shipping an AI agent to an edge device, kiosk, laptop, or mobile app today usually means packing a 1.5 GB Python virtual environment, praying nobody breaks a transitive wheel, waiting 4 seconds for cold start, and hoping your prompt doesn't return broken JSON at 2 AM.
+
+And if you're in a regulated or air-gapped environment? One stray cloud SDK call in a dependency tree is an instant InfoSec incident.
+
+## The Solution
+
+**FerroMote** is a declarative `.agent` DSL and Ahead-of-Time (AOT) Rust compiler built with **zero external crates** (pure Rust `std` + direct POSIX/`libsqlite3` FFI). It type-checks your model endpoints, token budgets, guardrails, SQLite FTS5 memory, and output schemas at compile time—enforcing loopback-only zero-egress URLs—and compiles straight into a tiny native binary, Android ARM64 `.so` + Kotlin JNI bridge, or iOS ARM64 `.a` + Swift wrapper.
+
+---
+
 ## Try It in 1 Click or 1 Command
 
 **In your browser (zero local setup):** click **Open in GitHub Codespaces** above, then run `cargo run -- demo`.
@@ -108,6 +120,8 @@ ferromote build my_agent.agent --target native
 
 ## Run with Full Telemetry or Ship to Mobile (iOS / Android)
 
+Inspect every microsecond locally, or cross-emit mobile C-ABI targets with generated Kotlin/Swift bindings:
+
 ```bash
 # Run directly with Peak RSS & stage-by-stage latency telemetry
 ferromote run examples/support.agent --input "Check warranty for serial SN-9001"
@@ -152,6 +166,7 @@ ferromote build examples/support.agent --target ios-arm64
 - [ARCHITECTURE.md](ARCHITECTURE.md) — Compiler pipeline & Mermaid architecture diagram
 - [SECURITY.md](SECURITY.md) — Zero-egress threat model & System-1 guardrail guarantees
 - [CONTRIBUTING.md](CONTRIBUTING.md) — How to contribute & run local checks
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — Community standards
 - [docs/LAUNCH_BLOG_DRAFT.md](docs/LAUNCH_BLOG_DRAFT.md) — *"Rethinking Edge AI: Compiling Declarative Agents into 8 MB Native Binaries Without Python"*
 
 ## License
