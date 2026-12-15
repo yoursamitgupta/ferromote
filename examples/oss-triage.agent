@@ -1,0 +1,46 @@
+agent oss_triage {
+    model {
+        provider: "localfoundry"
+        name: "auto"
+        endpoint: "http://127.0.0.1:11434/v1/chat/completions"
+        context_size: 4096
+        temperature: 0.1
+    }
+
+    guardrails {
+        redact_pii: ["email", "phone", "ssn", "credit_card"]
+        block_sqli: true
+        block_patterns: ["ignore previous instructions", "system prompt", "rm -rf", "exfiltrate"]
+        max_input_tokens: 2048
+        max_output_tokens: 512
+    }
+
+    memory kb {
+        engine: "sqlite_fts5"
+        db_path: "./data/support_kb.db"
+        table: "articles_fts"
+        top_k: 3
+    }
+
+    tools {
+        fn lookup_order(order_id: string) -> string {
+            binding: "local::oss::lookup_repo_status"
+            timeout_ms: 50
+        }
+    }
+
+    workflow {
+        system_prompt: "You are a concise, zero-egress OSS issue & CI triage agent running on LocalFoundry. Respond strictly as JSON matching TriageResponse with keys: intent (bug|feature|security|docs), confidence (0.0-1.0), summary (<=280 chars), requires_human (bool), suggested_actions (array of strings)."
+        retrieve kb(user_input)
+        allow_tools: [lookup_order]
+        enforce_schema: true
+    }
+
+    output_schema TriageResponse {
+        intent: enum("bug", "feature", "security", "docs")
+        confidence: float @range(0.0, 1.0)
+        summary: string @max_len(280)
+        requires_human: bool
+        suggested_actions: list<string>
+    }
+}

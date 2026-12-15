@@ -1,6 +1,7 @@
+use std::env;
 use std::fs::File;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 use crate::codegen::compile_gbnf;
@@ -110,12 +111,26 @@ pub fn run_inference(
         tool_invocations.push("check_warranty(\"SN-9001\", 142) -> true".into());
     }
 
-    // Try loopback Ollama endpoint if provider == "ollama"
-    if model.provider == "ollama" {
-        if let Some(ref endpoint) = model.endpoint {
-            if let Some(resp_json) = try_loopback_ollama(endpoint, &model.name, &spec.workflow.system_prompt, clean_input) {
+    // Try OpenAI-compatible LocalFoundry / Ollama endpoint when configured
+    if model.provider == "ollama" || model.provider == "localfoundry" {
+        let env_endpoint = env::var("FERROMOTE_ENDPOINT")
+            .ok()
+            .or_else(|| env::var("LOCALFOUNDRY_URL").ok());
+        let effective_endpoint = env_endpoint
+            .as_deref()
+            .or(model.endpoint.as_deref());
+        let env_model = env::var("FERROMOTE_MODEL").ok();
+        let effective_model = env_model.as_deref().unwrap_or(&model.name);
+
+        if let Some(endpoint) = effective_endpoint {
+            if let Some(resp_json) = try_openai_compatible_endpoint(
+                endpoint,
+                effective_model,
+                &spec.workflow.system_prompt,
+                clean_input,
+            ) {
                 return Ok(InferenceResult {
-                    backend_used: format!("ollama-loopback ({})", model.name),
+                    backend_used: format!("{}-live ({})", model.provider, effective_model),
                     gguf_mmap_verified,
                     gbnf_bytes,
                     tool_invocations,
@@ -126,7 +141,28 @@ pub fn run_inference(
     }
 
     // Deterministic offline grammar-constrained synthesizer (zero network egress)
-    let intent = if lower.contains("order") || lower.contains("ord-") || lower.contains("shipping") {
+    let is_oss_triage = spec
+        .output_schema
+        .as_ref()
+        .map(|s| s.name == "TriageResponse")
+        .unwrap_or(false);
+
+    let intent = if is_oss_triage {
+        if lower.contains("security")
+            || lower.contains("rug-pull")
+            || lower.contains("cve")
+            || lower.contains("secret")
+            || lower.contains("injection")
+        {
+            "security"
+        } else if lower.contains("bug") || lower.contains("crash") || lower.contains("fail") || lower.contains("error") {
+            "bug"
+        } else if lower.contains("doc") || lower.contains("readme") || lower.contains("typo") {
+            "docs"
+        } else {
+            "feature"
+        }
+    } else if lower.contains("order") || lower.contains("ord-") || lower.contains("shipping") {
         "order_status"
     } else if lower.contains("warranty") || lower.contains("broken") || lower.contains("serial") {
         "warranty"
@@ -136,7 +172,7 @@ pub fn run_inference(
         "escalate"
     };
 
-    let requires_human = intent == "escalate";
+    let requires_human = matches!(intent, "escalate" | "security");
     let kb_note = memory_hits
         .first()
         .map(|h| format!(" [KB: {}]", h.title))
@@ -156,6 +192,10 @@ pub fn run_inference(
         "order_status" => r#"["share_tracking_update","confirm_delivery_address"]"#,
         "warranty" => r#"["verify_serial_eligibility","issue_rma_label"]"#,
         "troubleshooting" => r#"["run_power_cycle","collect_local_diagnostics"]"#,
+        "security" => r#"["open_private_advisory","run_oss_preflight","pin_schema_lockfile"]"#,
+        "bug" => r#"["reproduce_with_regression_test","attach_minimal_diff"]"#,
+        "docs" => r#"["update_readme_quickstart","verify_links"]"#,
+        "feature" => r#"["scope_rfc_milestone","benchmark_before_merge"]"#,
         _ => r#"["route_to_human_specialist","attach_redacted_transcript"]"#,
     };
 
@@ -182,22 +222,23 @@ pub fn run_inference(
     })
 }
 
-fn try_loopback_ollama(endpoint: &str, model_name: &str, system_prompt: &str, user_input: &str) -> Option<String> {
+fn try_openai_compatible_endpoint(
+    endpoint: &str,
+    model_name: &str,
+    system_prompt: &str,
+    user_input: &str,
+) -> Option<String> {
     let stripped = endpoint.strip_prefix("http://")?;
     let (host_port, path) = match stripped.find('/') {
         Some(idx) => (&stripped[..idx], &stripped[idx..]),
         None => (stripped, "/v1/chat/completions"),
     };
 
-    let addr: SocketAddr = if let Some(port) = host_port.strip_prefix("localhost:") {
-        format!("127.0.0.1:{port}").parse().ok()?
-    } else {
-        host_port.parse().ok()?
-    };
+    let addr = host_port.to_socket_addrs().ok()?.next()?;
 
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(250)).ok()?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
     let body = format!(
         "{{\"model\":\"{}\",\"temperature\":0.1,\"response_format\":{{\"type\":\"json_object\"}},\"messages\":[{{\"role\":\"system\",\"content\":\"{}\"}},{{\"role\":\"user\",\"content\":\"{}\"}}]}}",
@@ -215,11 +256,47 @@ fn try_loopback_ollama(endpoint: &str, model_name: &str, system_prompt: &str, us
     stream.read_to_string(&mut resp).ok()?;
     let body_start = resp.find("\r\n\r\n")? + 4;
     let payload = resp[body_start..].trim();
-    if payload.starts_with('{') && payload.contains("\"intent\"") {
+
+    // Extract `choices[0].message.content` from OpenAI-compatible JSON envelope
+    if let Some(content) = extract_chat_content(payload) {
+        let trimmed = content.trim();
+        if trimmed.starts_with('{') && trimmed.ends_with('}') {
+            return Some(trimmed.to_string());
+        }
+    }
+    if payload.starts_with('{') && payload.ends_with('}') && !payload.contains("\"choices\"") {
         Some(payload.to_string())
     } else {
         None
     }
+}
+
+fn extract_chat_content(json: &str) -> Option<String> {
+    let marker = "\"content\":\"";
+    let start = json.find(marker)? + marker.len();
+    let bytes = json.as_bytes();
+    let mut out = String::new();
+    let mut i = start;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\\' && i + 1 < bytes.len() {
+            match bytes[i + 1] {
+                b'"' => out.push('"'),
+                b'\\' => out.push('\\'),
+                b'n' => out.push('\n'),
+                b'r' => out.push('\r'),
+                b't' => out.push('\t'),
+                other => out.push(other as char),
+            }
+            i += 2;
+        } else if b == b'"' {
+            return Some(out);
+        } else {
+            out.push(b as char);
+            i += 1;
+        }
+    }
+    None
 }
 
 fn extract_order_id(text: &str) -> Option<String> {
@@ -233,5 +310,9 @@ fn extract_order_id(text: &str) -> Option<String> {
 }
 
 fn escape_json(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+        .replace('\t', "\\t")
 }

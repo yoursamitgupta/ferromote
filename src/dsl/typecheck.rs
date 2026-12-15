@@ -43,7 +43,7 @@ pub fn typecheck_agent(spec: &AgentSpec) -> Result<TypeCheckReport, Vec<TypeChec
         }
     };
 
-    const VALID_PROVIDERS: &[&str] = &["gguf", "ollama", "mock"];
+    const VALID_PROVIDERS: &[&str] = &["gguf", "ollama", "localfoundry", "mock"];
     if !VALID_PROVIDERS.contains(&model.provider.as_str()) {
         errors.push(TypeCheckError {
             message: format!(
